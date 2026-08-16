@@ -1,3 +1,5 @@
+import { supabase } from "./lib/supabase.js";
+
 export function initializeApp() {
     const app = document.querySelector("#app");
 

@@ -19,6 +19,10 @@
   },
   "homepage": "https://github.com/nycslav/perdiem#readme",
   "devDependencies": {
+    "supabase": "^2.114.0",
     "vite": "^8.2.1"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.112.3"
   }
 }
