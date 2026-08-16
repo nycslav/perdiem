@@ -1,2 +1,5 @@
 specifications.md
 development.md
+node_modules/
+dist/
+.env
