@@ -6,7 +6,23 @@ export function initializeApp() {
     app.innerHTML = `
         <main>
             <h1>Perdiem</h1>
-            <p>Application initialized successfully!</p>
+
+            <section>
+                <h2>CSS Foundation</h2>
+
+                <p>
+                    Perdiem's global styles are working.
+                </p>
+
+                <button type="button">
+                    Test button
+                </button>
+
+                <label>
+                    Test input
+                    <input type="text" placeholder="Enter something">
+                </label>
+            </section>
         </main>
     `;
 }
