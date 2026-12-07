@@ -14,7 +14,8 @@ specification before changing the database contract.
 - Every user-owned record is protected by Row Level Security (RLS).
 - Monetary values use `numeric(12,2)`, never floating-point types.
 - Calendar-only values use `date`, times without a date use `time`, and actual
-  moments use `timestamptz`.
+  moments use `timestamptz`. Recurring weekly schedule intervals use integer
+  minute offsets so overnight blocks can end on the following weekday.
 - Stored columns represent source facts or finalization snapshots. Balances,
   totals, percentages, time remaining, and analytics are derived.
 - Fixed application choices use seeded reference tables or constrained text.
@@ -78,6 +79,12 @@ erDiagram
     task_recurrences ||--o{ task_recurrence_weekdays : selects
     tasks ||--o{ task_occurrences : generates
     task_statuses ||--o{ task_occurrences : assigns
+
+    profiles ||--o| weekly_schedules : owns
+    weekly_schedules ||--o{ schedule_days : describes
+    weekly_schedules ||--o{ schedule_areas : groups
+    weekly_schedules ||--o{ schedule_blocks : contains
+    schedule_areas ||--o{ schedule_blocks : classifies
 
     profiles ||--o{ progress_trackers : owns
     tracker_types ||--o{ progress_trackers : types
@@ -397,6 +404,95 @@ Occurrence generation must be idempotent.
 Only one occurrence is allowed per `(task_id, scheduled_date, scheduled_time)`;
 use a null-safe unique index because `scheduled_time` is optional.
 
+### Weekly schedule
+
+The weekly schedule is one recurring, user-owned template. Its blocks describe
+local weekday times rather than dated Calendar entries or task occurrences.
+`preferences.week_starts_on` changes only the order in which weekdays are shown.
+The common weekday convention applies here: `0 = Sunday` through `6 = Saturday`.
+
+#### `weekly_schedules`
+
+At most one row exists per profile. Create it when the user starts a schedule;
+the absence of a row supports the empty state.
+
+| Column | Type | Key / reference | Nullable | Default / notes |
+|---|---|---|---|---|
+| `id` | `uuid` | PK | No | Generated UUID |
+| `profile_id` | `uuid` | Unique FK to `profiles.id` | No | Schedule owner |
+| `time_zone` | `text` | — | No | Valid IANA time zone for recurring local times |
+| `visible_start_minute` | `smallint` | — | No | `240` (4:00 AM) |
+| `visible_end_minute` | `smallint` | — | No | `1200` (8:00 PM) |
+| `revision` | `bigint` | — | No | Starts at `0`; increments for each committed edit |
+| `created_at` | `timestamptz` | — | No | Defaults to `now()` |
+| `updated_at` | `timestamptz` | — | No | Maintained automatically |
+
+The visible window is a display setting; changing it does not remove blocks
+outside that window. It satisfies `0 <= visible_start_minute <
+visible_end_minute <= 1440`, and both values are divisible by five. Schedule
+times remain local wall-clock values; neither time zone changes nor daylight
+saving transitions rewrite the stored weekday and minute values.
+
+#### `schedule_days`
+
+Optional descriptive context for a weekday. Missing rows have no day type or
+primary focus; the seven weekday columns still render.
+
+| Column | Type | Key / reference | Nullable | Notes |
+|---|---|---|---|---|
+| `weekly_schedule_id` | `uuid` | Composite PK, FK to `weekly_schedules.id` | No | Parent schedule |
+| `weekday` | `smallint` | Composite PK | No | `0` through `6` |
+| `day_type` | `text` | — | Yes | Optional label such as on-campus, online, or no classes |
+| `primary_focus` | `text` | — | Yes | Optional descriptive focus |
+
+Non-null labels are trimmed and non-blank. They do not restrict where blocks
+may be placed.
+
+#### `schedule_areas`
+
+User-defined areas supply tile colors and determine which blocks count toward
+focus-time summaries. Routine activities can use an area excluded from those
+summaries.
+
+| Column | Type | Key / reference | Nullable | Notes |
+|---|---|---|---|---|
+| `id` | `uuid` | PK | No | Generated UUID |
+| `weekly_schedule_id` | `uuid` | FK to `weekly_schedules.id` | No | Parent schedule |
+| `title` | `text` | — | No | Trimmed, non-blank area name |
+| `color` | `text` | — | No | Hex color in `#RRGGBB` format |
+| `include_in_focus_totals` | `boolean` | — | No | User-controlled; default `true` |
+| `created_at` | `timestamptz` | — | No | Defaults to `now()` |
+| `updated_at` | `timestamptz` | — | No | Maintained automatically |
+
+Area names are unique within a schedule after trimming and case folding. A
+unique `(weekly_schedule_id, id)` key supports the same-schedule composite
+foreign key from blocks.
+
+#### `schedule_blocks`
+
+Each row is one tile in the diagram and one editable table row. The table view
+and diagram read the same records; neither has separate persisted data.
+
+| Column | Type | Key / reference | Nullable | Notes |
+|---|---|---|---|---|
+| `id` | `uuid` | PK | No | Generated UUID; preserved on edits |
+| `weekly_schedule_id` | `uuid` | FK to `weekly_schedules.id` | No | Parent schedule |
+| `schedule_area_id` | `uuid` | Composite FK with `weekly_schedule_id` to `schedule_areas` | No | Area in the same schedule |
+| `weekday` | `smallint` | — | No | Start weekday, `0` through `6` |
+| `start_minute` | `smallint` | — | No | Minutes after start of `weekday` |
+| `end_minute` | `smallint` | — | No | Minutes after start of `weekday`; can exceed `1440` |
+| `title` | `text` | — | No | Trimmed, non-blank focus or activity title |
+| `note` | `text` | — | Yes | Optional details |
+| `created_at` | `timestamptz` | — | No | Defaults to `now()` |
+| `updated_at` | `timestamptz` | — | No | Maintained automatically |
+
+`start_minute` is a five-minute multiple from `0` through `1435`; `end_minute`
+is a five-minute multiple greater than `start_minute` and no greater than
+`start_minute + 1440`. Thus a block lasts at most 24 hours. For example,
+8:00 PM to 4:00 AM the next day is `1200` to `1680`. A table end time earlier
+than its start time is interpreted as the next day before saving. Empty
+intervals have no row. Tile position and size are derived from these values.
+
 ### Progress trackers and milestones
 
 #### Tracker reference tables
@@ -510,6 +606,15 @@ total days, clamped to `0–100%`. Countdown trackers expose time remaining but 
 required completion percentage. Custom counted days include only configured
 weekdays and then remove configured excluded dates.
 
+Weekly schedule totals are query results from `schedule_blocks`, never stored
+columns. A block contributes `end_minute - start_minute` minutes to its weekly
+total. Split overnight blocks at local midnight for daily totals, including a
+Sunday block's Monday portion. Group durations by schedule area and block title.
+Focus totals include only areas with `include_in_focus_totals = true`; each
+focus-area percentage divides that area's minutes by the total included focus
+minutes, with no percentage when the denominator is zero. Unallocated gaps have
+no duration contribution.
+
 ## State and lifecycle rules
 
 ### Expense transitions
@@ -559,6 +664,24 @@ read-only except through an administrative repair migration.
 - Deadline and tracker day-count rules are computed from weekdays and exclusions,
   not stored as counters that can become stale.
 
+### Weekly schedule
+
+- Blocks repeat by weekday and remain independent of dated tasks, expenses,
+  budget periods, and Calendar events. Editing a tile or table row changes the
+  same `schedule_blocks` row.
+- Treat each block as a half-open interval `[start, end)`. On a seven-day cycle,
+  the start is `weekday * 1440 + start_minute` and the end is
+  `weekday * 1440 + end_minute`. Compare intervals with copies shifted by
+  `10080` minutes to catch overlap across Sunday and Monday. Touching edges
+  are valid; any positive overlap within one schedule is rejected.
+- Persist valid drag, resize, row edit, and multi-row paste changes through the
+  same database operation. Check the complete resulting block set so a batch
+  can move adjoining blocks without transient conflicts. Invalid operations
+  leave the previous schedule intact.
+- Lock the `weekly_schedules` row during each write, compare the caller's
+  expected `revision`, and increment it once per committed edit. A stale
+  revision returns a conflict; the client reloads before retrying.
+
 ### Progress and milestones
 
 - Tracker status is Upcoming before its start, In Progress from its start until
@@ -577,6 +700,8 @@ read-only except through an administrative repair migration.
 | tasks → day rules, recurrence, occurrences | Cascade |
 | recurrences → recurrence weekdays | Cascade |
 | trackers → day rules and milestones | Cascade |
+| weekly schedules → days, areas, blocks | Cascade |
+| schedule areas → blocks | Reject standalone area deletion while blocks reference it; reassign or delete those blocks first. Use deferrable `NO ACTION` so deleting the whole schedule can cascade. |
 | task category → tasks | Set `category_id` to null |
 | expense category → expenses | Restrict hard deletion; categories are soft-deleted |
 | expense → activity history | Set `expense_id` to null; snapshot fields remain |
@@ -599,6 +724,13 @@ migrations must include:
 - composite primary keys on all weekday and excluded-date tables;
 - null-safe unique occurrence schedule per task;
 - unique `savings(budget_id)`;
+- unique `weekly_schedules(profile_id)`;
+- composite primary key on `schedule_days(weekly_schedule_id, weekday)`;
+- unique `(weekly_schedule_id, id)` on schedule areas for same-schedule block references;
+- unique, case-insensitive trimmed `schedule_areas` titles per schedule;
+- checks for weekday range, five-minute boundaries, positive block duration,
+  at-most-24-hour blocks, valid visible window, non-blank titles, valid area
+  colors, and nonnegative schedule revisions;
 - indexes for every foreign key used in RLS ownership checks;
 - `budgets(profile_id, status, start_date desc)`;
 - `expenses(budget_id, expense_date, status_id)` where `removed_at is null`;
@@ -606,6 +738,9 @@ migrations must include:
   and expense category filters;
 - `tasks(profile_id, due_date, status_id)`;
 - `task_occurrences(task_id, scheduled_date, status_id)`;
+- `schedule_blocks(weekly_schedule_id, weekday, start_minute)` for grid and
+  overlap reads;
+- `schedule_areas(weekly_schedule_id)` for ownership and area reads;
 - `progress_trackers(profile_id, is_pinned, archived_at)`;
 - `milestones(progress_tracker_id, milestone_date, milestone_time)`.
 
@@ -625,7 +760,7 @@ are required for writable tables.
 |---|---|
 | `profiles` | `id = auth.uid()` |
 | `preferences` | `profile_id = auth.uid()` |
-| `budgets`, `expense_categories`, `tasks`, `task_categories`, `progress_trackers` | `profile_id = auth.uid()` |
+| `budgets`, `expense_categories`, `tasks`, `task_categories`, `progress_trackers`, `weekly_schedules` | `profile_id = auth.uid()` |
 | `activity_history` | `profile_id = auth.uid()` for SELECT only |
 
 ### Ownership through a parent
@@ -635,12 +770,18 @@ are required for writable tables.
 | `daily_budget_allocations`, `budget_adjustments`, `expenses`, `savings` | Parent `budgets.profile_id = auth.uid()` |
 | `task_counted_weekdays`, `task_excluded_dates`, `task_recurrences`, `task_occurrences` | Parent `tasks.profile_id = auth.uid()` |
 | `task_recurrence_weekdays` | Recurrence → task owner equals `auth.uid()` |
+| `schedule_days`, `schedule_areas`, `schedule_blocks` | Parent `weekly_schedules.profile_id = auth.uid()` |
 | `tracker_counted_weekdays`, `tracker_excluded_dates`, `milestones` | Parent `progress_trackers.profile_id = auth.uid()` |
 
 Reference tables allow SELECT to authenticated users and no client writes.
 Activity History allows owner SELECT only; trusted RPC functions perform inserts.
 Finalization and other sensitive financial operations use guarded RPC functions
 rather than broad direct-update policies.
+
+Schedule tables allow owner SELECT through RLS. Revoke direct client INSERT,
+UPDATE, and DELETE on these tables; guarded RPC functions perform writes so
+ownership, area/schedule matching, revision checks, and complete-set overlap
+validation cannot be bypassed by separate client requests.
 
 Any `security definer` function must set a safe `search_path`, derive the acting
 user from `auth.uid()`, verify ownership internally, and revoke execution from
@@ -666,11 +807,17 @@ atomic:
 - finalize a budget, create savings/carry-over records and activity, and
   optionally create the next period;
 - generate recurring task occurrences idempotently;
+- create a user's blank weekly schedule and areas, then save schedule settings,
+  day context, area changes, and block changes with a revision check and
+  complete-set overlap validation;
+- apply pasted or edited schedule table rows as one transaction, including
+  additions, updates, and deletions, preserving existing block IDs on edits;
 - refresh/synchronize time-derived tracker and milestone statuses.
 
 Read views or stable SQL functions should provide budget summaries, daily
-summaries, savings balance, analytics aggregates, tracker progress, and next
-milestone data. These interfaces centralize the formulas in this document and
+summaries, savings balance, analytics aggregates, tracker progress, next
+milestone data, and weekly schedule duration summaries. These interfaces
+centralize the formulas in this document and
 prevent each page from implementing slightly different calculations.
 
 ## Seed data
@@ -679,17 +826,6 @@ Migrations seed all reference rows listed above. Profile creation seeds the eigh
 default expense categories. Seed operations must be idempotent so local resets
 and production deployments produce the same codes without duplicates.
 
-No demo budget, expense, task, savings, tracker, or milestone belongs in the
-production migration seed; those records are user-owned and are created through
-onboarding or application actions.
-
-## Weekly Schedule Constraints and Calculations
-
-- Each profile has at most one `weekly_schedules` row. `preferences.week_starts` changes display order only. `time_zone` determines how local recurring times are interpreted; schedule blocks are not stored as UTC timestamps or dated task occurrences.
-- `schedule_days` has at most one row per schedule and weekday. `schedule_areas.title` is unique per schedule, case-insensitively. An area's color is a valid `#RRGGBB` value. A block's area must belong to the same schedule; enforce this with a composite foreign key or equivalent database constraint.
-- `visible_start_minute` and `visible_end_minute` are five-minute multiples with `0 <= visible_start_minute < visible_end_minute <= 1440`. Default to 240 and 1200 (4:00 AM–8:00 PM). The display window is a view setting and does not delete blocks outside it.
-- Block `weekday` is 0–6; `start_minute` is 0–1435; `end_minute` is greater than `start_minute` and no greater than `start_minute + 1440`. Both endpoints are five-minute multiples. Values above 1440 represent the following local day, such as 8:00 PM–4:00 AM (`1200`–`1680`). Titles are nonempty after trimming.
-- Compare block intervals on a repeating seven-day timeline, including a copy shifted by 10080 minutes to check Sunday-to-Monday overlap. Reject overlapping blocks within one schedule, while allowing adjacent boundaries and unallocated gaps. Apply overlap validation in the database transaction for every insert, update, and bulk table edit so concurrent writes cannot bypass it.
-- Save a table edit as one transaction: lock the parent `weekly_schedules` row, compare its revision, validate all rows and their schedule ownership, apply additions/updates/deletions, check the complete resulting schedule for conflicts, then increment `weekly_schedules.revision`. Diagram edits use the same transaction and validation. A stale revision returns a conflict so the client reloads rather than overwriting another edit.
-- RLS allows authenticated users to select and modify only their own schedule, day labels, areas, and blocks through their `profile_id`. Deleting a schedule cascades to its days, areas, and blocks; deleting an area in use requires reassigning or deleting its blocks first.
-- Daily and weekly area/title totals are derived from `end_minute - start_minute`; split overnight minutes at midnight for daily totals. Include only areas with `include_in_focus_totals = true` in focus totals and percentages. Do not persist derived totals or create expenses, tasks, or Calendar events from these blocks.
+No demo budget, expense, task, savings, tracker, milestone, or weekly schedule
+belongs in the production migration seed; those records are user-owned and are
+created through onboarding or application actions.
