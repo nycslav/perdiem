@@ -3,6 +3,11 @@
 erDiagram
     profiles ||--|| preferences : has
     profiles |o--}o budgets : creates
+    profiles ||--o| weekly_schedules : owns
+    weekly_schedules ||--o{ schedule_days : describes
+    weekly_schedules ||--o{ schedule_areas : groups
+    weekly_schedules ||--o{ schedule_blocks : contains
+    schedule_areas ||--o{ schedule_blocks : classifies
 
     budgets o{-- }| daily_budget_allocations : contains
 
@@ -22,6 +27,47 @@ erDiagram
         text default_priority
         text default_estimated_duration
         text default_effort
+    }
+
+    weekly_schedules {
+        uuid id PK
+        uuid profile_id FK,UK
+        text time_zone "IANA time zone"
+        smallint visible_start_minute "0-1439"
+        smallint visible_end_minute "1-1440"
+        bigint revision
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    schedule_days {
+        uuid weekly_schedule_id PK,FK
+        smallint weekday PK "0=Monday through 6=Sunday"
+        text day_type "nullable"
+        text primary_focus "nullable"
+    }
+
+    schedule_areas {
+        uuid id PK
+        uuid weekly_schedule_id FK
+        text title
+        text color "hex color"
+        boolean include_in_focus_totals
+        timestamptz created_at
+        timestamptz updated_at
+    }
+
+    schedule_blocks {
+        uuid id PK
+        uuid weekly_schedule_id FK
+        uuid schedule_area_id FK
+        smallint weekday "0=Monday through 6=Sunday"
+        smallint start_minute "0-1435"
+        smallint end_minute "start+5 through start+1440"
+        text title
+        text note "nullable"
+        timestamptz created_at
+        timestamptz updated_at
     }
 
     budgets {
@@ -248,6 +294,39 @@ erDiagram
     - default_priority
     - default_estimated_duration
     - default_effort
+- weekly_schedules
+    - id (pk)
+    - profile_id (fk, unique)
+    - time_zone (IANA time zone)
+    - visible_start_minute
+    - visible_end_minute
+    - revision
+    - created_at
+    - updated_at
+- schedule_days
+    - weekly_schedule_id (composite pk, fk)
+    - weekday (composite pk; 0 = Monday through 6 = Sunday)
+    - day_type (optional)
+    - primary_focus (optional)
+- schedule_areas
+    - id (pk)
+    - weekly_schedule_id (fk)
+    - title
+    - color (hex color)
+    - include_in_focus_totals
+    - created_at
+    - updated_at
+- schedule_blocks
+    - id (pk)
+    - weekly_schedule_id (fk)
+    - schedule_area_id (fk)
+    - weekday (0 = Monday through 6 = Sunday)
+    - start_minute (minutes after the start of weekday)
+    - end_minute (minutes after the start of weekday; may exceed 1440 for an overnight block)
+    - title
+    - note (optional)
+    - created_at
+    - updated_at
 - budgets
     - id (pk)
     - profile_id (fk)
@@ -407,3 +486,14 @@ erDiagram
 - milestone_statuses
     - id (pk)
     - title
+
+## Weekly Schedule Constraints and Calculations
+
+- Each profile has at most one `weekly_schedules` row. `preferences.week_starts` changes display order only. `time_zone` determines how local recurring times are interpreted; schedule blocks are not stored as UTC timestamps or dated task occurrences.
+- `schedule_days` has at most one row per schedule and weekday. `schedule_areas.title` is unique per schedule, case-insensitively. An area's color is a valid `#RRGGBB` value. A block's area must belong to the same schedule; enforce this with a composite foreign key or equivalent database constraint.
+- `visible_start_minute` and `visible_end_minute` are five-minute multiples with `0 <= visible_start_minute < visible_end_minute <= 1440`. Default to 240 and 1200 (4:00 AM–8:00 PM). The display window is a view setting and does not delete blocks outside it.
+- Block `weekday` is 0–6; `start_minute` is 0–1435; `end_minute` is greater than `start_minute` and no greater than `start_minute + 1440`. Both endpoints are five-minute multiples. Values above 1440 represent the following local day, such as 8:00 PM–4:00 AM (`1200`–`1680`). Titles are nonempty after trimming.
+- Compare block intervals on a repeating seven-day timeline, including a copy shifted by 10080 minutes to check Sunday-to-Monday overlap. Reject overlapping blocks within one schedule, while allowing adjacent boundaries and unallocated gaps. Apply overlap validation in the database transaction for every insert, update, and bulk table edit so concurrent writes cannot bypass it.
+- Save a table edit as one transaction: lock the parent `weekly_schedules` row, compare its revision, validate all rows and their schedule ownership, apply additions/updates/deletions, check the complete resulting schedule for conflicts, then increment `weekly_schedules.revision`. Diagram edits use the same transaction and validation. A stale revision returns a conflict so the client reloads rather than overwriting another edit.
+- RLS allows authenticated users to select and modify only their own schedule, day labels, areas, and blocks through their `profile_id`. Deleting a schedule cascades to its days, areas, and blocks; deleting an area in use requires reassigning or deleting its blocks first.
+- Daily and weekly area/title totals are derived from `end_minute - start_minute`; split overnight minutes at midnight for daily totals. Include only areas with `include_in_focus_totals = true` in focus totals and percentages. Do not persist derived totals or create expenses, tasks, or Calendar events from these blocks.

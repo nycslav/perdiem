@@ -81,6 +81,7 @@ When the user has not yet created certain data, display an appropriate empty sta
 - No activity history → Indicate that no activity has been recorded
 - No budget history → Indicate that completed budget periods will appear here
 - No analytics data → Indicate that analytics will become available after spending data is recorded
+- No weekly schedule → Offer to create a blank weekly schedule
 ---
 
 ## Pages
@@ -88,6 +89,7 @@ These are the pages that users can navigate to in the sidebar. A small badge is 
 
 - Today
 - Calendar
+- Weekly Schedule
 - Budget and Expenses
 - Tasks
 - Progress
@@ -192,6 +194,20 @@ Remaining Today        ₱120
 ✓ Coffee                ₱120
 ○ Dinner               ₱120
 ```
+---
+
+### **Weekly Schedule**
+Users manage a recurring, personal seven-day time-block schedule. It is a planning template: blocks repeat by weekday and are separate from dated Calendar items, task occurrences, expense plans, and budget calculations. The user's **Week starts on** preference controls column order; it does not change the saved weekday of a block.
+
+- **Schedule view:** Show seven weekday columns against a shared local-time axis, with colored, labeled tiles whose height and position reflect duration and start time. Show start and end times on a tile or in its accessible details. Empty intervals remain visible as unallocated time. The default visible window is 4:00 AM–8:00 PM, and the user can adjust the window to see earlier or later blocks, including overnight portions.
+- **Day context:** Allow an optional day type and primary focus for each weekday, such as on-campus classes, online classes, or no classes. These are descriptive labels, not enforced scheduling rules.
+- **Areas and blocks:** Provide user-editable area names and colors (for example, Academics, Career, Personal, and Routine). Each block has a title or focus, area, weekday, start time, end time, and optional note. Examples include Class, Thesis, Project, Commute, Lunch, Workout, Coding, Dinner, Free Time, and Sleep. Areas can be included in or excluded from focus-time summaries so meals, commuting, sleep, and vacancies do not inflate productive hours.
+- **Direct manipulation:** Add a block from an empty interval; drag a tile within or between day columns to change its day and start time; resize its top or bottom edge to adjust start or end time; select a tile to edit its details, duplicate it, or delete it. Show a live preview while dragging or resizing, snap to five-minute increments, and save the resulting times and weekday when the operation completes. Invalid drops leave the saved block unchanged and explain the conflict.
+- **Table/text editing:** Provide an editable table with one row per block and fields for weekday, start, end, area, title, and note. Allow users to add, change, and remove rows, including pasting multiple rows in a consistent tabular format. Parse 12-hour or 24-hour times; an end time earlier than its start time means the following day. Valid row edits immediately preview in the diagram; invalid rows identify the field needing correction and cannot be saved. After saving, both views show the same persisted blocks; diagram edits immediately update the table. Neither view stores a separate copy of the schedule.
+- **Validation:** Require a title, valid area and weekday, positive duration, five-minute time boundaries, and a maximum duration of 24 hours. Prevent blocks from overlapping on the same local timeline, including across midnight and the Sunday-to-Monday boundary; touching edges are allowed. Allow intentional gaps. Users can move or resize adjacent blocks separately.
+- **Summaries:** Derive daily and weekly duration totals by area and block title from saved block times, respecting each area's inclusion setting. Display hours and percentages calculated from the current schedule, rather than fixed targets. The schedule remains editable without enforcing a particular priority hierarchy or sleep/workout target.
+- **Usability:** Support pointer and touch drag/resize, with table and keyboard controls for the same edits. Keep day labels and times legible on narrow screens through horizontal scrolling or a focused-day view. Provide loading, empty, save, validation, and deletion-confirmation states.
+
 ---
 
 ### **Budget and Expenses**

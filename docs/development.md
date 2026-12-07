@@ -20,6 +20,8 @@ flowchart TD
             Savings model<br />
             Activity history model<br />
             Task model<br />
+            Weekly schedule, areas, days, and blocks<br />
+            Schedule ownership, overlap constraints, and revisions<br />
             Progress tracker model<br />
             Milestone model"]
     end
@@ -82,7 +84,7 @@ flowchart TD
             Today integration<br />
             Archive"]
     end
-    subgraph P10["PHASE 10 — CALENDAR"]
+    subgraph P10["PHASE 10 — CALENDAR AND WEEKLY SCHEDULE"]
         P10A["Monthly view<br />
             Weekly view<br />
             Daily allocations<br />
@@ -90,7 +92,11 @@ flowchart TD
             Tasks<br />
             Progress tracker dates<br />
             Milestones<br />
-            Tracker navigation"]
+            Tracker navigation<br />
+            Seven-day recurring schedule grid<br />
+            Drag, resize, and keyboard tile editing<br />
+            Table editing and multi-row paste<br />
+            Schedule areas, day context, and time summaries"]
     end
     subgraph P11["PHASE 11 — BUDGET LIFECYCLE"]
         P11A["Period expiration<br />
@@ -122,6 +128,7 @@ flowchart TD
             Validation<br />
             Loading/error/empty states<br />
             Accessibility<br />
+            Schedule overlap and concurrent-edit testing<br />
             Performance<br />
             Deployment<br />
             Destructive-action confirmations"]
@@ -141,6 +148,16 @@ flowchart TD
     P12 --> P13
     P13 --> P14
 ```
+---
+
+## Weekly Schedule Implementation
+
+- Model one recurring schedule per authenticated profile, with seven weekday labels, user-defined areas, and time blocks. Use local wall-clock minutes and the schedule's IANA time zone. Apply the Account week-start preference only when ordering columns.
+- Route the Weekly Schedule page from desktop navigation and provide a reachable mobile navigation entry. The Calendar's dated expenses, tasks, and trackers remain separate from the recurring schedule template.
+- Render the seven-day grid and editable table from the same loaded block collection. Tile drag, edge resize, keyboard actions, form edits, and pasted rows all produce the same validated block changes. Refresh both views and derived summaries after a successful save.
+- Validate five-minute boundaries, positive duration, day and area ownership, and non-overlap across midnight and the end of the week. Use a transaction and the schedule revision for bulk edits and concurrent changes; show row-level errors or a reload prompt on conflict.
+- Calculate daily and weekly totals from saved durations, splitting overnight blocks by day and excluding areas marked outside focus totals. Confirm tile deletion, and test pointer, touch, keyboard, table, narrow-screen, and overnight interactions.
+
 ---
 
 # Repository Structure
@@ -207,6 +224,12 @@ perdiem/
 │   │   │   ├── task.validation.js
 │   │   │   └── task.ui.js
 │   │   │
+│   │   ├── schedule/
+│   │   │   ├── schedule.service.js
+│   │   │   ├── schedule.validation.js
+│   │   │   ├── schedule.calculations.js
+│   │   │   └── schedule.ui.js
+│   │   │
 │   │   ├── progress/
 │   │   │   ├── tracker.service.js
 │   │   │   ├── tracker.calculations.js
@@ -235,6 +258,7 @@ perdiem/
 │   │   ├── onboarding.js
 │   │   ├── today.js
 │   │   ├── calendar.js
+│   │   ├── weekly-schedule.js
 │   │   ├── budget-expenses.js
 │   │   ├── tasks.js
 │   │   ├── progress.js
@@ -279,6 +303,7 @@ perdiem/
 │   │   │   ├── onboarding.css
 │   │   │   ├── today.css
 │   │   │   ├── calendar.css
+│   │   │   ├── weekly-schedule.css
 │   │   │   ├── budget-expenses.css
 │   │   │   ├── tasks.css
 │   │   │   ├── progress.css
